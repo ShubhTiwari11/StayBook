@@ -216,7 +216,7 @@ Then edit `.env`:
 | `PORT` | No | HTTP port. Defaults to `5050` in the example. |
 | `NODE_ENV` | No | `development`, `test` or `production`. The API defaults to `development`; seeding requires an explicit value. |
 | `MONGO_URI` | Yes | MongoDB connection string. |
-| `JWT_SECRET` | Yes | Long random secret used to sign tokens. |
+| `JWT_SECRET` | Yes | Random secret used to sign tokens. Production requires at least 32 characters. |
 | `JWT_EXPIRES_IN` | No | Token lifetime. Defaults to `1d`. |
 
 > **Port note:** macOS AirPlay Receiver commonly occupies port `5000`, so `.env.example` and the Postman environment use `5050`. If you change `PORT`, update `baseUrl` in `postman/StayBook.postman_environment.json` to match.
@@ -516,7 +516,7 @@ The tests cover:
 - **One aggregation per report.** Report queries are kept as single readable pipelines in `reportService.js` instead of being split across multiple round trips.
 - **Consistent API envelope.** Every response has `success`; errors add `message` and optional `errors`. Validation returns `422`, auth failures `401`, role failures `403`, missing resources `404`, conflicts `409`.
 - **Validation at the edge, rules in the service.** express-validator rejects malformed input early; the service still validates business rules defensively.
-- **Security basics.** Passwords are bcrypt-hashed and excluded from serialised users, login errors are generic, Helmet and CORS are enabled, and auth routes are rate-limited.
+- **Security basics.** Passwords are bcrypt-hashed and excluded from serialised users, login errors are generic, and auth routes are rate-limited. Helmet protects production pages; CORS is enabled for split-server development.
 - **No unnecessary infrastructure.** No Docker, Redis, email, payments or microservices — the goal is a clear, understandable booking domain.
 
 ## Known limitations
@@ -535,7 +535,7 @@ MIT
 
 ## Frontend
 
-A React client lives in `client/` and talks to the API at `http://localhost:5050/api`. It uses React + Vite, Tailwind CSS, React Router, Axios, Context API auth, `lucide-react`, `recharts` (admin) and `react-hot-toast`.
+A React client lives in `client/` and calls `/api` on the same origin. During local development Vite proxies `/api` to port 5050 by default. The stack includes React + Vite, Tailwind CSS, React Router, Axios, Context API auth, `lucide-react`, `recharts` (admin) and `react-hot-toast`.
 
 Guest-facing highlights:
 
@@ -552,9 +552,10 @@ The admin area is intentionally left as the existing room/booking/report dashboa
 
 ```bash
 cd client
-cp .env.example .env      # VITE_API_URL=http://localhost:5050/api
-npm install
+npm ci
 ```
+
+Set `VITE_API_URL` in `client/.env.local` only if the Vite dev client should call a different API URL. Production builds ignore this override.
 
 ### Run both servers
 
@@ -571,15 +572,49 @@ npm run dev               # http://localhost:5173
 
 Seed logins: guest `guest1@staybook.test` / `Guest@1234`; admin `admin@staybook.test` / `Admin@1234`.
 
-### Production build
+### Production build and local smoke test
 
 ```bash
-cd client
-npm run build
-npm run preview
+# From the repository root, with MongoDB running and MONGO_URI/JWT_SECRET configured.
+npm ci && npm ci --prefix client --include=dev && npm run build --prefix client
+NODE_ENV=production npm start
 ```
 
-### Screenshots
+Open `http://localhost:5050` (or the configured `PORT`). Express serves `client/dist` and the JSON API. Check `/api/health`, then refresh a frontend route such as `/rooms`. A missing `/api` endpoint or asset stays a JSON 404. Run `npm test` after building to include the compiled frontend routing checks.
+
+## Deploy on a single Render Free Web Service
+
+Use a **Node Web Service** on the **Free** plan, with the repository root as the service root. Use a **Free (M0) MongoDB Atlas** cluster for persistence. The compiled frontend is part of the Web Service; it does not need a separate Static Site.
+
+| Render setting | Value |
+| --- | --- |
+| Build command | `npm ci && npm ci --prefix client --include=dev && npm run build --prefix client` |
+| Start command | `npm start` |
+| Health check path | `/api/health` |
+| `NODE_ENV` | `production` |
+| `NODE_VERSION` | `24.24.0` |
+| `MONGO_URI` | Atlas driver URI with an explicit application database, e.g. `mongodb+srv://<db-user>:<encoded-password>@<cluster>.mongodb.net/staybook?retryWrites=true&w=majority` |
+| `JWT_SECRET` | A random value of at least 32 characters, e.g. generated with `openssl rand -hex 32` |
+| `JWT_EXPIRES_IN` | Optional; defaults to `1d` |
+| `SKIP_INSTALL_DEPS` | Optional: `true` avoids Render’s extra install step; the build command already installs both lockfiles |
+
+Render provides `PORT`; leave it unset in the dashboard unless you need to override it. Set production secrets in the Render dashboard. Do not put them in `.env.example`, `VITE_*` variables (which are public), deployment commands, or Git. Keep local `.env` files ignored and rotate any credential exposed in Git history.
+
+In Atlas, create a database user with `readWrite` on the application database and add the Web Service’s [regional outbound IP ranges](https://render.com/docs/outbound-ip-addresses) to the Atlas [IP access list](https://www.mongodb.com/docs/atlas/security/ip-access-list/). Use the Atlas-generated Drivers URI, keep its connection options, add the database path, and percent-encode any reserved characters in credentials. The server connects and initializes model indexes before listening.
+
+### Initialize the Atlas database
+
+Use the separate, insert-only initializer from a machine whose IP Atlas allows. Set `MONGO_URI` to the target Atlas database and configure `JWT_SECRET` in your local environment. Optionally supply `INIT_ADMIN_EMAIL` and a unique `INIT_ADMIN_PASSWORD` (16 or more characters, at most 72 bytes) to create the first app administrator. Those two variables are for the one-time local command only; do not add them to the Web Service.
+
+```bash
+npm run db:init -- --database=staybook
+```
+
+The confirmed name must match the database in `MONGO_URI`. The command adds missing catalog rooms and, if requested, a new administrator. It leaves existing rooms, accounts, and bookings intact, refuses to promote an existing guest, and creates no demo users or bookings. The destructive `npm run seed` command remains loopback-only. Neither command is part of the Render build or startup.
+
+Free Render services can sleep after 15 minutes of inactivity and take about a minute to wake. The filesystem is ephemeral; Atlas holds application data. These tiers are suitable for a portfolio deployment, with no uptime guarantee.
+
+## Screenshots
 
 | Page | Path |
 | --- | --- |
@@ -590,7 +625,7 @@ npm run preview
 | Admin dashboard | `docs/screenshots/admin-dashboard.png` |
 | Admin rooms | `docs/screenshots/admin-rooms.png` |
 
-### Client structure
+## Client structure
 
 ```text
 client/src/

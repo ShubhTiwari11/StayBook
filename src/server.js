@@ -6,11 +6,11 @@ let server;
 
 async function startServer() {
   try {
-    await connectDB();
+    const connection = await connectDB();
+    await Promise.all(Object.values(connection.models).map((model) => model.init()));
 
-    server = app.listen(env.port, () => {
-      console.log(`StayBook API listening on http://localhost:${env.port}`);
-      console.log(`Health check: http://localhost:${env.port}/api/health`);
+    server = app.listen(env.port, '0.0.0.0', () => {
+      console.log(`StayBook listening on port ${env.port} (health: /api/health)`);
     });
   } catch (error) {
     console.error('Failed to start StayBook:', error.message);

@@ -142,15 +142,17 @@ export default function Login() {
         </Link>
       </p>
 
-      <button
-        type="button"
-        onClick={() =>
-          setForm({ email: 'guest1@staybook.test', password: 'Guest@1234' })
-        }
-        className="mt-5 w-full rounded-xl border border-dashed border-line px-3.5 py-2.5 text-left text-[11px] leading-relaxed text-ink-muted transition-colors hover:border-forest/30 hover:text-ink-soft"
-      >
-        Demo guest · guest1@staybook.test / Guest@1234 — tap to fill
-      </button>
+      {import.meta.env.DEV ? (
+        <button
+          type="button"
+          onClick={() =>
+            setForm({ email: 'guest1@staybook.test', password: 'Guest@1234' })
+          }
+          className="mt-5 w-full rounded-xl border border-dashed border-line px-3.5 py-2.5 text-left text-[11px] leading-relaxed text-ink-muted transition-colors hover:border-forest/30 hover:text-ink-soft"
+        >
+          Demo guest · guest1@staybook.test / Guest@1234 — tap to fill
+        </button>
+      ) : null}
     </AuthShell>
   );
 }

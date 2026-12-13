@@ -1,8 +1,7 @@
 import axios from 'axios';
 
-const baseURL =
-  import.meta.env.VITE_API_URL?.replace(/\/$/, '') ||
-  'http://localhost:5050/api';
+const devApiUrl = import.meta.env.DEV && import.meta.env.VITE_API_URL;
+const baseURL = devApiUrl ? devApiUrl.replace(/\/$/, '') : '/api';
 
 export const TOKEN_KEY = 'staybook_token';
 export const UNAUTHORIZED_EVENT = 'staybook:unauthorized';

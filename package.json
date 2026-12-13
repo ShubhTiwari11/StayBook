@@ -7,7 +7,8 @@
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
     "seed": "node src/seed/seed.js",
-    "test": "node --test --test-concurrency=1 tests",
+    "db:init": "node src/seed/initialize.js",
+    "test": "node --test --test-concurrency=1 tests/*.test.js",
     "test:postman": "npx --yes newman run postman/StayBook.postman_collection.json -e postman/StayBook.postman_environment.json"
   },
   "keywords": [
