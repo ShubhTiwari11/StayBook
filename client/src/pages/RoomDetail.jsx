@@ -47,6 +47,7 @@ export default function RoomDetail() {
   const [submitting, setSubmitting] = useState(false);
   const [availabilityResult, setAvailability] = useState(null);
   const [availabilityRetry, setAvailabilityRetry] = useState(0);
+  const submission = useRef(null);
   const reserving = useRef(false);
   const dates = {
     checkIn: searchParams.get('checkIn') || '',
@@ -103,6 +104,7 @@ export default function RoomDetail() {
     let cancelled = false;
 
     getAvailableRooms({
+      room: id,
       checkIn: dates.checkIn,
       checkOut: dates.checkOut,
       guests,
@@ -166,12 +168,18 @@ export default function RoomDetail() {
     reserving.current = true;
     setSubmitting(true);
     try {
-      const booking = await createBooking({
+      const payload = {
         room: id,
         checkIn: dates.checkIn,
         checkOut: dates.checkOut,
         guests,
-      });
+      };
+      const intent = JSON.stringify(payload);
+      if (submission.current?.intent !== intent) {
+        submission.current = { intent, key: crypto.randomUUID?.() };
+      }
+      const booking = await createBooking(payload, submission.current.key);
+      submission.current = null;
       toast.success('Your stay is booked.');
       navigate(`/bookings/${booking._id}`, { state: { justBooked: true } });
     } catch (requestError) {

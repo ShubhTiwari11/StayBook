@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { createHash } = require('node:crypto');
 const Booking = require('../models/Booking');
 const Room = require('../models/Room');
 const RoomOccupancy = require('../models/RoomOccupancy');
@@ -100,7 +101,7 @@ async function findConflictingBooking({
   }
 
   return Booking.findOne(filter)
-    .select('_id checkIn checkOut user')
+    .select('_id')
     .sort({ checkIn: 1 })
     .lean();
 }
@@ -132,10 +133,8 @@ async function findNextAvailableRange({
     claimsFilter.booking = { $ne: excludeBookingId };
   }
 
-  const [bookings, claims] = await Promise.all([
-    Booking.find(filter).select('checkIn checkOut').lean(),
-    RoomOccupancy.find(claimsFilter).select('date').lean(),
-  ]);
+  const bookings = await Booking.find(filter).select('checkIn checkOut').lean();
+  const claims = await RoomOccupancy.find(claimsFilter).select('date').lean();
   const occupied = [
     ...bookings,
     ...claims.map(({ date }) => ({ checkIn: date, checkOut: addDays(date, 1) })),
@@ -218,7 +217,7 @@ async function ensureNoConflict({
 
 // Only this booking can reuse an existing claim; the unique index rejects
 // matching room-nights owned by anyone else. Checkout is exclusive.
-async function claimNights({ roomId, checkIn, checkOut, bookingId, previous }) {
+async function claimNights({ roomId, checkIn, checkOut, bookingId, previous, atomic }) {
   const today = startOfUTCDay(new Date());
   const writes = [];
   for (let date = checkIn < today ? today : checkIn; date < checkOut; date = addDays(date, 1)) {
@@ -229,6 +228,12 @@ async function claimNights({ roomId, checkIn, checkOut, bookingId, previous }) {
   try {
     if (writes.length) await RoomOccupancy.bulkWrite(writes);
   } catch (error) {
+    // A duplicate key aborts the entire transaction. Query suggestions only
+    // after leaving its session; no compensating writes are needed.
+    if (atomic) {
+      if (error.code === 11000) error.conflict = { roomId, checkIn, checkOut, excludeBookingId: bookingId };
+      throw error;
+    }
     await releaseNights(bookingId, previous);
     if (error.code === 11000) {
       await throwConflict({
@@ -256,7 +261,7 @@ let occupancyIndexReady = null;
 
 function ensureOccupancyIndex() {
   if (!occupancyIndexReady) {
-    occupancyIndexReady = RoomOccupancy.createIndexes().catch((error) => {
+    occupancyIndexReady = Promise.all([RoomOccupancy.createIndexes(), Booking.init()]).catch((error) => {
       occupancyIndexReady = null;
       throw error;
     });
@@ -280,18 +285,37 @@ async function syncCompletedBookings() {
   }
 }
 
-async function createBooking({ userId, roomId, checkIn, checkOut, guests }) {
+async function createBooking({ userId, roomId, checkIn, checkOut, guests, key }) {
   if (!mongoose.isValidObjectId(roomId)) {
     throw new ApiError(400, 'Invalid room id');
   }
   await ensureOccupancyIndex();
 
-  const booking = await withRoomWriteLock(roomId, async (room) => {
+  if (key !== undefined && !/^[A-Za-z0-9._:-]{1,128}$/.test(key)) {
+    throw new ApiError(422, 'Invalid Idempotency-Key');
+  }
+  const requestKey = key && createHash('sha256').update(key).digest('hex');
+  const requestHash = key && createHash('sha256').update(JSON.stringify([
+    String(roomId).toLowerCase(), startOfUTCDay(checkIn), startOfUTCDay(checkOut), Number(guests),
+  ])).digest('hex');
+  async function replay() {
+    const existing = await Booking.findOne({ user: userId, requestKey }).select('+requestHash');
+    if (existing && existing.requestHash !== requestHash) {
+      throw new ApiError(409, 'Idempotency-Key already used with different booking details');
+    }
+    return existing;
+  }
+  const booking = await withRoomWriteLock(roomId, async (room, atomic) => {
+    if (requestKey) {
+      const existing = await replay();
+      if (existing) return existing;
+    }
     if (!room.isActive) {
       throw new ApiError(404, 'Room not found or is no longer available');
     }
     const dates = parseDateRange(checkIn, checkOut);
     const booking = new Booking({
+      requestKey, requestHash,
       user: userId,
       room: room._id,
       checkIn: dates.checkIn,
@@ -302,12 +326,25 @@ async function createBooking({ userId, roomId, checkIn, checkOut, guests }) {
 
     await booking.validate();
     await ensureNoConflict({ roomId: room._id, ...dates });
-    await claimNights({ roomId: room._id, ...dates, bookingId: booking._id });
+    await claimNights({ roomId: room._id, ...dates, bookingId: booking._id, atomic });
     // An ambiguous database failure may have committed the booking. Leave its
     // claims in place rather than allowing another stay to take those dates.
-    return booking.save({ validateBeforeSave: false });
+    try {
+      return await booking.save({ validateBeforeSave: false });
+    } catch (error) {
+      if (!atomic && error.code === 11000) await releaseNights(booking._id);
+      throw error;
+    }
+  }).catch(async error => {
+    if (error.conflict) return throwConflict(error.conflict);
+    if (requestKey && error.code === 11000) {
+      const existing = await replay();
+      if (existing) return existing;
+    }
+    throw error;
   });
-  return booking.populate(BOOKING_POPULATE);
+  await booking.populate(BOOKING_POPULATE);
+  return booking;
 }
 
 function assertBookingAccess(booking, userId, isAdmin) {
@@ -325,7 +362,7 @@ async function getBookingById({ bookingId, userId, isAdmin }) {
 
   await syncCompletedBookings();
 
-  const booking = await Booking.findById(bookingId).populate(BOOKING_POPULATE);
+  const booking = await Booking.findById(bookingId).populate(BOOKING_POPULATE).lean();
   if (!booking) {
     throw new ApiError(404, 'Booking not found');
   }
@@ -344,7 +381,7 @@ async function listBookingsForUser({ userId, page, limit }) {
       .populate(BOOKING_POPULATE)
       .sort({ checkIn: -1, _id: -1 })
       .skip(pagination.skip)
-      .limit(pagination.limit),
+      .limit(pagination.limit).lean(),
     Booking.countDocuments(filter),
   ]);
 
@@ -395,9 +432,9 @@ async function listAllBookings({ status, room, from, to, page, limit }) {
   const [bookings, total] = await Promise.all([
     Booking.find(filter)
       .populate(BOOKING_POPULATE)
-      .sort({ checkIn: -1 })
+      .sort({ checkIn: -1, _id: -1 })
       .skip(pagination.skip)
-      .limit(pagination.limit),
+      .limit(pagination.limit).lean(),
     Booking.countDocuments(filter),
   ]);
 
@@ -419,7 +456,7 @@ async function updateBooking({
 }) {
   await ensureOccupancyIndex();
 
-  return mutateBooking({ bookingId, userId, isAdmin }, async (booking, room) => {
+  return mutateBooking({ bookingId, userId, isAdmin }, async (booking, room, atomic) => {
     if (booking.status !== 'confirmed') {
       throw new ApiError(409, 'Only confirmed bookings can be modified');
     }
@@ -464,6 +501,7 @@ async function updateBooking({
       checkOut: newCheckOut,
       bookingId: booking._id,
       previous,
+      atomic,
     });
 
     try {
@@ -490,16 +528,20 @@ async function mutateBooking({ bookingId, userId, isAdmin }, task) {
   }
   assertBookingAccess(booking, userId, isAdmin);
 
-  const current = await withRoomWriteLock(booking.room, async (room) => {
+  const { current, afterCommitError } = await withRoomWriteLock(booking.room, async (room, atomic) => {
     const current = await Booking.findById(bookingId);
     if (!current) throw new ApiError(404, 'Booking not found');
     if (current.status === 'confirmed' && current.checkOut <= startOfUTCDay(new Date())) {
       throw new ApiError(409, 'This stay is already completed');
     }
     current.$where = { status: current.status };
-    await task(current, room);
-    return current;
+    const afterCommitError = await task(current, room, atomic);
+    return { current, afterCommitError };
+  }).catch(error => {
+    if (error.conflict) return throwConflict(error.conflict);
+    throw error;
   });
+  if (afterCommitError) throw afterCommitError;
   return current.populate(BOOKING_POPULATE);
 }
 
@@ -508,7 +550,8 @@ async function cancelBooking(access) {
     if (booking.status === 'cancelled') {
       // A previous cancellation may have committed before cleanup completed.
       await releaseNights(booking._id);
-      throw new ApiError(409, 'This booking is already cancelled');
+      // Throwing inside the transaction would roll back the legacy repair.
+      return new ApiError(409, 'This booking is already cancelled');
     }
     if (booking.status === 'completed') {
       throw new ApiError(409, 'Completed bookings cannot be cancelled');
@@ -526,7 +569,7 @@ async function cancelBooking(access) {
   });
 }
 
-async function findAvailableRooms({ checkIn, checkOut, guests, type, maxPrice }) {
+async function findAvailableRooms({ checkIn, checkOut, guests, type, maxPrice, room, page, limit }) {
   const dates = parseDateRange(checkIn, checkOut);
   const guestCount = Number(guests);
 
@@ -536,10 +579,12 @@ async function findAvailableRooms({ checkIn, checkOut, guests, type, maxPrice })
 
   const [bookedRooms, claimedRooms] = await Promise.all([
     Booking.distinct('room', {
+      ...(room && { room }),
       status: 'confirmed',
       ...buildOverlapFilter(dates.checkIn, dates.checkOut),
     }),
     RoomOccupancy.distinct('room', {
+      ...(room && { room }),
       date: { $gte: dates.checkIn, $lt: dates.checkOut },
     }),
   ]);
@@ -555,9 +600,16 @@ async function findAvailableRooms({ checkIn, checkOut, guests, type, maxPrice })
   if (maxPrice !== undefined) {
     filter.pricePerNight = { $lte: Number(maxPrice) };
   }
-  filter._id = { $nin: [...bookedRooms, ...claimedRooms] };
-
-  return Room.find(filter).sort({ pricePerNight: 1, roomNumber: 1 }).lean();
+  const occupied = new Set([...bookedRooms, ...claimedRooms].map(String));
+  if (room && occupied.size) return { rooms: [] };
+  filter._id = room || { $nin: [...occupied] };
+  const query = Room.find(filter).sort({ pricePerNight: 1, roomNumber: 1 }).lean();
+  if (!page && !limit) return { rooms: await query };
+  const pagination = getPagination({ page, limit });
+  const [rooms, total] = await Promise.all([
+    query.skip(pagination.skip).limit(pagination.limit), Room.countDocuments(filter),
+  ]);
+  return { rooms, total, ...pagination };
 }
 
 module.exports = {

@@ -24,11 +24,12 @@ const getRoom = asyncHandler(async (req, res) => {
 });
 
 const getAvailableRooms = asyncHandler(async (req, res) => {
-  const rooms = await bookingService.findAvailableRooms(req.query);
+  const { rooms, page, limit, total } = await bookingService.findAvailableRooms(req.query);
 
   res.status(200).json({
     success: true,
     count: rooms.length,
+    ...(page && { pagination: buildPagination(page, limit, total) }),
     data: rooms,
   });
 });

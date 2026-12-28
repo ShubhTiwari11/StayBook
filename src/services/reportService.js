@@ -34,6 +34,10 @@ function resolveDateRange(fromInput, toInput, defaultDays) {
  */
 async function getSummary() {
   const [summary] = await Booking.aggregate([
+    { $set: { status: { $cond: [
+      { $and: [{ $eq: ['$status', 'confirmed'] }, { $lte: ['$checkOut', startOfUTCDay(new Date())] }] },
+      'completed', '$status',
+    ] } } },
     {
       $group: {
         _id: null,

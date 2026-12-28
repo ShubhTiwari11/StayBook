@@ -4,6 +4,7 @@ const { buildPagination } = require('../utils/pagination');
 
 const createBooking = asyncHandler(async (req, res) => {
   const booking = await bookingService.createBooking({
+    key: req.get('Idempotency-Key'),
     userId: req.user._id,
     roomId: req.body.room,
     checkIn: req.body.checkIn,

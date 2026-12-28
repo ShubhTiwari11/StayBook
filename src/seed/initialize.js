@@ -67,7 +67,7 @@ if (require.main === module) {
       console.log(`${database}: added ${roomsCreated} rooms and ${adminCreated ? 1 : 0} administrators.`);
     })
     .catch((error) => {
-      console.error('Database initialization failed:', error.message);
+      console.error('Database initialization failed. Check configuration and database access.');
       process.exitCode = 1;
     });
 }

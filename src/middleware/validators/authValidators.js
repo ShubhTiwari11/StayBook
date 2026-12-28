@@ -17,7 +17,9 @@ const registerValidator = [
     .isString()
     .withMessage('Password must be a string')
     .isLength({ min: 8, max: 72 })
-    .withMessage('Password must be between 8 and 72 characters'),
+    .withMessage('Password must be between 8 and 72 characters')
+    .bail().custom(value => Buffer.byteLength(value) <= 72)
+    .withMessage('Password must not exceed 72 UTF-8 bytes'),
 ];
 
 const loginValidator = [

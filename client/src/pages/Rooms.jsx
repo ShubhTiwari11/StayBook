@@ -69,7 +69,7 @@ export default function Rooms() {
 
     const criteria = { type, guests, maxPrice };
     const request = dateMode
-      ? getAvailableRooms(roomSearchParams(criteria, { checkIn, checkOut }))
+      ? getAvailableRooms({ ...roomSearchParams(criteria, { checkIn, checkOut }), limit: PAGE_SIZE })
       : getRooms({ ...roomSearchParams(criteria), limit: PAGE_SIZE });
 
     request
@@ -111,12 +111,12 @@ export default function Rooms() {
 
     try {
       const params = {
-        ...roomSearchParams(filters),
+        ...roomSearchParams(filters, dateMode ? { checkIn, checkOut } : undefined),
         page: pagination.page + 1,
         limit: PAGE_SIZE,
       };
 
-      const response = await getRooms(params);
+      const response = await (dateMode ? getAvailableRooms(params) : getRooms(params));
       if (pageRequest.current !== request) return;
       setRooms((current) => [...current, ...(response.data || [])]);
       setPagination(response.pagination || null);
@@ -138,7 +138,7 @@ export default function Rooms() {
   const clearFilters = () => updateParams({ type: '', guests: '', maxPrice: '' });
   const hasRoomFilters = Boolean(type || guests || maxPrice);
 
-  const resultCount = dateMode ? rooms.length : pagination?.total ?? rooms.length;
+  const resultCount = pagination?.total ?? rooms.length;
 
   const stayQuery = dateMode
     ? new URLSearchParams({ checkIn, checkOut, guests: guests || '1' }).toString()
@@ -287,7 +287,7 @@ export default function Rooms() {
               ))}
             </div>
 
-            {!dateMode && pagination && pagination.page < pagination.pages ? (
+            {pagination && pagination.page < pagination.pages ? (
               <div className="mt-10 flex flex-col items-center gap-2">
                 <Button
                   variant="secondary"

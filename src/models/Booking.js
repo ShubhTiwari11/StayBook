@@ -2,6 +2,8 @@ const mongoose = require('mongoose');
 
 const bookingSchema = new mongoose.Schema(
   {
+    requestKey: { type: String, select: false, immutable: true },
+    requestHash: { type: String, select: false, immutable: true },
     user: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
@@ -46,6 +48,14 @@ const bookingSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
+bookingSchema.set('toJSON', {
+  transform(_, value) {
+    delete value.requestKey;
+    delete value.requestHash;
+    return value;
+  },
+});
+
 bookingSchema.path('checkOut').validate(function validateStayLength(value) {
   return value > this.checkIn;
 }, 'Check-out date must be after check-in date');
@@ -53,6 +63,14 @@ bookingSchema.path('checkOut').validate(function validateStayLength(value) {
 // Supports the overlap query used by the booking conflict check.
 bookingSchema.index({ room: 1, checkIn: 1, checkOut: 1 });
 // Supports "my bookings" queries.
-bookingSchema.index({ user: 1 });
+bookingSchema.index({ user: 1, checkIn: -1, _id: -1 });
+// Cross-room availability and completion sweeps. This is distinct from the
+// room-leading conflict index; historical and cancelled rows are excluded.
+bookingSchema.index({ checkOut: 1, checkIn: 1, room: 1 }, {
+  partialFilterExpression: { status: 'confirmed' },
+});
+bookingSchema.index({ user: 1, requestKey: 1 }, {
+  unique: true, partialFilterExpression: { requestKey: { $type: 'string' } },
+});
 
 module.exports = mongoose.model('Booking', bookingSchema);

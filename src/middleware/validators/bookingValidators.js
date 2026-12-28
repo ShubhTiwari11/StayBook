@@ -1,4 +1,5 @@
 const { body, param, query } = require('express-validator');
+const stayDate = require('./stayDate');
 
 const bookingIdValidator = [
   param('id').isMongoId().withMessage('Invalid booking id'),
@@ -6,18 +7,8 @@ const bookingIdValidator = [
 
 const createBookingValidator = [
   body('room').isMongoId().withMessage('room must be a valid room id'),
-  body('checkIn')
-    .exists()
-    .withMessage('checkIn is required')
-    .isISO8601({ strict: true })
-    .withMessage('checkIn must be a valid date (YYYY-MM-DD)')
-    .toDate(),
-  body('checkOut')
-    .exists()
-    .withMessage('checkOut is required')
-    .isISO8601({ strict: true })
-    .withMessage('checkOut must be a valid date (YYYY-MM-DD)')
-    .toDate(),
+  stayDate(body('checkIn')),
+  stayDate(body('checkOut')),
   body('guests')
     .exists()
     .withMessage('guests is required')
@@ -36,16 +27,8 @@ const updateBookingValidator = [
     }
     return true;
   }),
-  body('checkIn')
-    .optional()
-    .isISO8601({ strict: true })
-    .withMessage('checkIn must be a valid date (YYYY-MM-DD)')
-    .toDate(),
-  body('checkOut')
-    .optional()
-    .isISO8601({ strict: true })
-    .withMessage('checkOut must be a valid date (YYYY-MM-DD)')
-    .toDate(),
+  stayDate(body('checkIn').optional()),
+  stayDate(body('checkOut').optional()),
   body('guests')
     .optional()
     .isInt({ min: 1 })

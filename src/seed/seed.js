@@ -162,10 +162,6 @@ async function seed() {
   console.log(`Rooms:    ${await Room.countDocuments()}`);
   console.log(`Bookings: ${await Booking.countDocuments()}`);
   console.log('--------------------------------------------------');
-  console.log('Admin login:  admin@staybook.test / Admin@1234');
-  console.log('Guest login:  guest1@staybook.test / Guest@1234');
-  console.log('Guest login:  guest2@staybook.test / Guest@1234');
-  console.log('--------------------------------------------------');
   console.log(
     `Sample future dates: ${toDateString(addDays(today, 30))} to ${toDateString(
       addDays(today, 33)
@@ -177,7 +173,7 @@ async function seed() {
 }
 
 seed().catch(async (error) => {
-  console.error('Seed failed:', error);
+  console.error('Seed failed. Check the local database and reset confirmation.');
   await disconnectDB();
   process.exit(1);
 });

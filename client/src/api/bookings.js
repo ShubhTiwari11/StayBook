@@ -1,7 +1,9 @@
 import api from './client';
 
-export async function createBooking(payload) {
-  const { data } = await api.post('/bookings', payload);
+export async function createBooking(payload, key) {
+  const { data } = await api.post('/bookings', payload, {
+    headers: { 'Idempotency-Key': key },
+  });
   return data.data;
 }
 

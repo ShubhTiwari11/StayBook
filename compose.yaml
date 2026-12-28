@@ -1,0 +1,43 @@
+services:
+  mongo:
+    image: mongo:8.0
+    command: ["mongod", "--replSet", "staytest", "--bind_ip_all"]
+    ports: ["127.0.0.1:27941:27017"]
+    volumes: ["data:/data/db"]
+    healthcheck:
+      test:
+        - CMD
+        - mongosh
+        - --quiet
+        - --eval
+        - |
+          try { rs.status() } catch (e) {
+            if (e.code !== 94) throw e;
+            rs.initiate({_id:"staytest", members:[{_id:0, host:"mongo:27017"}]})
+          }
+          quit(db.hello().isWritablePrimary ? 0 : 1)
+      interval: 4s
+      timeout: 8s
+      retries: 30
+  redis:
+    image: redis:7.2-alpine
+    ports: ["127.0.0.1:16394:6379"]
+    command: ["redis-server", "--save", "", "--maxmemory", "64mb", "--maxmemory-policy", "allkeys-lru"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+  api:
+    build: .
+    depends_on:
+      mongo:
+        condition: service_healthy
+    environment:
+      JWT_SECRET: ${JWT_SECRET:?Generate a private JWT_SECRET}
+      MONGO_URI: mongodb://mongo:27017/staybook?replicaSet=staytest
+      REDIS_URL: redis://redis:6379
+    ports: ["127.0.0.1:5050:5050"]
+    stop_grace_period: 20s
+volumes:
+  data:

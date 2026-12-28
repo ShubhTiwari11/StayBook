@@ -1,9 +1,4 @@
-process.env.NODE_ENV = 'test';
-process.env.MONGO_URI =
-  process.env.TEST_MONGO_URI || 'mongodb://127.0.0.1:27017/staybook_test';
-process.env.JWT_SECRET =
-  process.env.JWT_SECRET || 'staybook-test-secret-do-not-use-in-production';
-process.env.JWT_EXPIRES_IN = '1d';
+require('./local');
 
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
@@ -74,6 +69,22 @@ test('StayBook API end-to-end', async (t) => {
     const response = await request(app).get('/api/health');
     assert.equal(response.status, 200);
     assert.equal(response.body.success, true);
+  });
+
+  await t.test('liveness, readiness and request IDs', async () => {
+    const live = await request(app).get('/api/live').expect(200);
+    const ready = await request(app).get('/api/ready').expect(200);
+    assert.equal(ready.body.status, 'UP');
+    assert.match(live.headers['x-request-id'], /^[a-f0-9-]{36}$/);
+    assert.notEqual(live.headers['x-request-id'], ready.headers['x-request-id']);
+  });
+
+  await t.test('rejects ambiguous calendar dates, arrays and truncated bcrypt inputs', async () => {
+    await request(app).get('/api/rooms/available').query({ checkIn: `${checkIn}T00:00:00+05:30`, checkOut, guests: 1 }).expect(422);
+    await request(app).get('/api/rooms?type=single&type=double').expect(422);
+    await request(app).post('/api/auth/register').send({
+      name: 'Guest', email: 'sample@example.invalid', password: 'अ'.repeat(25),
+    }).expect(422);
   });
 
   await t.test('registration validates input and hides passwords', async () => {
@@ -158,6 +169,8 @@ test('StayBook API end-to-end', async (t) => {
   });
 
   await t.test('guest cannot access admin room management', async () => {
+    await request(app).get('/api/cache-stats').set('Authorization', `Bearer ${guestToken}`).expect(403);
+    await request(app).get('/api/cache-stats').set('Authorization', `Bearer ${adminToken}`).expect(200);
     const response = await request(app)
       .post('/api/rooms')
       .set('Authorization', `Bearer ${guestToken}`)
@@ -226,6 +239,17 @@ test('StayBook API end-to-end', async (t) => {
       `/api/rooms/available?checkIn=${checkOut}&checkOut=${checkIn}&guests=2`
     );
     assert.equal(invalid.status, 422);
+  });
+
+  await t.test('dated pagination and targeted availability preserve the original result', async () => {
+    const url = `/api/rooms/available?checkIn=${checkIn}&checkOut=${checkOut}&guests=1`;
+    const all = (await request(app).get(url).expect(200)).body.data;
+    const page = (await request(app).get(`${url}&limit=1`).expect(200)).body;
+    assert.equal(page.pagination.total, all.length);
+    assert.deepEqual(page.data, all.slice(0, 1));
+    const target = await request(app).get(`${url}&room=${roomId}`).expect(200);
+    assert.deepEqual(target.body.data.map(r => r._id), [roomId]);
+    await request(app).get(`${url}&room=oops`).expect(422);
   });
 
   await t.test('booking price is calculated by the server', async () => {
@@ -407,10 +431,17 @@ test('StayBook API end-to-end', async (t) => {
   });
 
   await t.test('cancelling an already cancelled booking returns 409', async () => {
+    // A pre-transaction writer could die between saving status and releasing nights.
+    const legacy = await Booking.findById(firstBookingId);
+    const date = addDays(today, 250);
+    await RoomOccupancy.create({ booking: legacy._id, room: legacy.room, date });
+    const claimsBefore = await RoomOccupancy.countDocuments({ booking: { $ne: legacy._id } });
     const response = await request(app)
       .patch(`/api/bookings/${firstBookingId}/cancel`)
       .set('Authorization', `Bearer ${guestToken}`);
     assert.equal(response.status, 409);
+    assert.equal(await RoomOccupancy.countDocuments({ booking: legacy._id }), 0);
+    assert.equal(await RoomOccupancy.countDocuments(), claimsBefore);
   });
 
   await t.test('concurrent bookings for the same nights create exactly one stay', async () => {
@@ -587,10 +618,16 @@ test('StayBook API end-to-end', async (t) => {
       .set('Authorization', `Bearer ${guestToken}`);
     assert.equal(forbidden.status, 403);
 
+    const user = await User.findOne({ email: 'guest@test.local' });
+    await Booking.create({
+      room: roomId, user: user.id, checkIn: addDays(today, -2), checkOut: today,
+      guests: 1, totalPrice: 350,
+    });
     const summary = await request(app)
       .get('/api/reports/summary')
       .set('Authorization', `Bearer ${adminToken}`);
     assert.equal(summary.status, 200);
+    assert.equal(summary.body.data.completed, 1, 'summary should not depend on a prior booking read');
     assert.equal(typeof summary.body.data.totalBookings, 'number');
     assert.equal(typeof summary.body.data.totalRevenue, 'number');
 
@@ -624,6 +661,11 @@ test('StayBook API end-to-end', async (t) => {
   });
 
   await t.test('soft delete is blocked by future confirmed bookings', async () => {
+    const room = await Room.create({ roomNumber: 'Cap', type: 'suite', capacity: 4, pricePerNight: 100 });
+    await request(app).post('/api/bookings').set('Authorization', `Bearer ${guestToken}`)
+      .send({ room: room.id, checkIn, checkOut, guests: 4 }).expect(201);
+    await request(app).put(`/api/rooms/${room.id}`).set('Authorization', `Bearer ${adminToken}`)
+      .send({ capacity: 2 }).expect(409);
     const blocked = await request(app)
       .delete(`/api/rooms/${roomId}`)
       .set('Authorization', `Bearer ${adminToken}`);
@@ -646,5 +688,15 @@ test('StayBook API end-to-end', async (t) => {
     const unknown = await request(app).get('/api/does-not-exist');
     assert.equal(unknown.status, 404);
     assert.equal(unknown.body.success, false);
+  });
+
+  await t.test('booking write limiter is per account and leaves reads available', async () => {
+    const user = await User.create({ name: 'Limit Guest', email: 'limit@example.invalid', password: randomUUID() });
+    const token = require('../src/utils/generateToken')(user);
+    const post = value => request(app).post('/api/bookings').set('Authorization', `Bearer ${value}`).send({});
+    for (let i = 0; i < 60; i++) await post(token).expect(422);
+    await post(token).expect(429);
+    await post(otherToken).expect(422);
+    await request(app).get('/api/bookings/my').set('Authorization', `Bearer ${token}`).expect(200);
   });
 });
