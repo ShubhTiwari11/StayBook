@@ -1,8 +1,8 @@
 const assert = require('node:assert/strict');
 const sum = xs => xs.reduce((a, b) => a + b, 0);
 const results = [];
-for (const mode of process.argv.length > 2 ? process.argv.slice(2) : ['baseline', 'indexed', 'cold', 'warm']) {
-  const { rows } = require(`./${mode}.json`);
+for (const file of process.argv.length > 2 ? process.argv.slice(2) : ['baseline', 'indexed', 'cold', 'warm']) {
+  const { mode, rows } = require(`./${file}.json`);
   for (const workload of new Set(rows.map(r => r.workload))) {
     for (const c of [1, 8]) {
       const trials = rows.filter(r => r.workload === workload && r.concurrency === c);

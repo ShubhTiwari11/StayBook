@@ -611,10 +611,16 @@ test('StayBook API end-to-end', async (t) => {
       .set('Authorization', `Bearer ${guestToken}`);
     assert.equal(forbidden.status, 403);
 
+    const user = await User.findOne({ email: 'guest@test.local' });
+    await Booking.create({
+      room: roomId, user: user.id, checkIn: addDays(today, -2), checkOut: today,
+      guests: 1, totalPrice: 350,
+    });
     const summary = await request(app)
       .get('/api/reports/summary')
       .set('Authorization', `Bearer ${adminToken}`);
     assert.equal(summary.status, 200);
+    assert.equal(summary.body.data.completed, 1, 'summary should not depend on a prior booking read');
     assert.equal(typeof summary.body.data.totalBookings, 'number');
     assert.equal(typeof summary.body.data.totalRevenue, 'number');
 
@@ -675,5 +681,15 @@ test('StayBook API end-to-end', async (t) => {
     const unknown = await request(app).get('/api/does-not-exist');
     assert.equal(unknown.status, 404);
     assert.equal(unknown.body.success, false);
+  });
+
+  await t.test('booking write limiter is per account and leaves reads available', async () => {
+    const user = await User.create({ name: 'Limit Guest', email: 'limit@example.invalid', password: randomUUID() });
+    const token = require('../src/utils/generateToken')(user);
+    const post = value => request(app).post('/api/bookings').set('Authorization', `Bearer ${value}`).send({});
+    for (let i = 0; i < 60; i++) await post(token).expect(422);
+    await post(token).expect(429);
+    await post(otherToken).expect(422);
+    await request(app).get('/api/bookings/my').set('Authorization', `Bearer ${token}`).expect(200);
   });
 });
