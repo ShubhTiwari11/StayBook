@@ -78,6 +78,12 @@ async function updateRoom(roomId, updates) {
     if (room.isActive && updates.isActive === false) {
       await ensureCanDeactivate(room);
     }
+    if (updates.capacity < room.capacity && await Booking.exists({
+      room: room._id, status: 'confirmed', checkOut: { $gt: startOfUTCDay(new Date()) },
+      guests: { $gt: updates.capacity },
+    })) {
+      throw new ApiError(409, 'A confirmed stay needs more capacity');
+    }
     allowedFields.forEach((field) => {
       if (updates[field] !== undefined) room[field] = updates[field];
     });

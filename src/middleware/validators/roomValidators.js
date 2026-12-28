@@ -1,4 +1,5 @@
 const { body, param, query } = require('express-validator');
+const stayDate = require('./stayDate');
 
 const roomFields = [
   'roomNumber',
@@ -44,18 +45,8 @@ const availabilityValidator = [
   query('room').optional().isMongoId(),
   query('page').optional().isInt({ min: 1, max: 1000000 }).toInt(),
   query('limit').optional().isInt({ min: 1, max: 100 }).toInt(),
-  query('checkIn')
-    .exists()
-    .withMessage('checkIn is required')
-    .isISO8601({ strict: true })
-    .withMessage('checkIn must be a valid date (YYYY-MM-DD)')
-    .toDate(),
-  query('checkOut')
-    .exists()
-    .withMessage('checkOut is required')
-    .isISO8601({ strict: true })
-    .withMessage('checkOut must be a valid date (YYYY-MM-DD)')
-    .toDate(),
+  stayDate(query('checkIn')),
+  stayDate(query('checkOut')),
   query('guests')
     .exists()
     .withMessage('guests is required')

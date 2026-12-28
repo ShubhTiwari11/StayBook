@@ -1,6 +1,8 @@
 const { existsSync } = require('node:fs');
 const path = require('node:path');
 const express = require('express');
+const { randomUUID } = require('node:crypto');
+const logger = require('./config/logger');
 const cors = require('cors');
 const helmet = require('helmet');
 const env = require('./config/env');
@@ -8,6 +10,7 @@ const apiRoutes = require('./routes');
 const { notFound, errorHandler } = require('./middleware/errorHandler');
 
 const app = express();
+app.set('query parser', 'simple');
 const isProduction = env.nodeEnv === 'production';
 const clientDist = path.resolve(__dirname, '../client/dist');
 const clientIndex = path.join(clientDist, 'index.html');
@@ -32,12 +35,27 @@ app.use(helmet({
 if (!isProduction) app.use('/api', cors());
 app.use(
   '/api',
-  (_req, res, next) => {
+  (req, res, next) => {
+    const started = performance.now();
+    const requestId = randomUUID();
+    res.set('X-Request-Id', requestId);
+    res.on('finish', () => logger.info({
+      requestId, method: req.method, route: req.route?.path,
+      status: res.statusCode, ms: Math.round(performance.now() - started),
+    }, 'api'));
     res.set('Cache-Control', 'no-store');
     next();
   },
   express.json({ limit: '100kb' }),
   express.urlencoded({ extended: false }),
+  (req, res, next) => {
+    // Validators that coerce strings must never receive arrays or objects.
+    const invalid = Object.values(req.query).some(v => typeof v !== 'string') ||
+      Array.isArray(req.body) || Object.entries(req.body || {}).some(([key, v]) =>
+        v !== null && typeof v === 'object' && !(key === 'amenities' && Array.isArray(v)));
+    if (invalid) return res.status(422).json({ success: false, message: 'Expected scalar fields' });
+    return next();
+  },
   apiRoutes,
   notFound
 );

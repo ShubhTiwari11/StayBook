@@ -21,12 +21,12 @@ const protect = asyncHandler(async (req, _res, next) => {
 
   let decoded;
   try {
-    decoded = jwt.verify(token, env.jwtSecret);
+    decoded = jwt.verify(token, env.jwtSecret, { algorithms: ['HS256'] });
   } catch (_error) {
     throw new ApiError(401, 'Invalid or expired access token');
   }
 
-  if (!decoded.sub || !/^[a-f\d]{24}$/i.test(String(decoded.sub))) {
+  if (typeof decoded.sub !== 'string' || !/^[a-f\d]{24}$/i.test(decoded.sub)) {
     throw new ApiError(401, 'Invalid access token');
   }
 

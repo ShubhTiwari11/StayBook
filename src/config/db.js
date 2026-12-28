@@ -22,9 +22,6 @@ async function connectDB(uri = env.mongoUri) {
     serverSelectionTimeoutMS: 10000,
   });
 
-  const { host, name } = mongoose.connection;
-  console.log(`MongoDB connected: ${host}/${name}`);
-
   return mongoose.connection;
 }
 

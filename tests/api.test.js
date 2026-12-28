@@ -71,6 +71,22 @@ test('StayBook API end-to-end', async (t) => {
     assert.equal(response.body.success, true);
   });
 
+  await t.test('liveness, readiness and request IDs', async () => {
+    const live = await request(app).get('/api/live').expect(200);
+    const ready = await request(app).get('/api/ready').expect(200);
+    assert.equal(ready.body.status, 'UP');
+    assert.match(live.headers['x-request-id'], /^[a-f0-9-]{36}$/);
+    assert.notEqual(live.headers['x-request-id'], ready.headers['x-request-id']);
+  });
+
+  await t.test('rejects ambiguous calendar dates, arrays and truncated bcrypt inputs', async () => {
+    await request(app).get('/api/rooms/available').query({ checkIn: `${checkIn}T00:00:00+05:30`, checkOut, guests: 1 }).expect(422);
+    await request(app).get('/api/rooms?type=single&type=double').expect(422);
+    await request(app).post('/api/auth/register').send({
+      name: 'Guest', email: 'sample@example.invalid', password: 'अ'.repeat(25),
+    }).expect(422);
+  });
+
   await t.test('registration validates input and hides passwords', async () => {
     const invalid = await request(app).post('/api/auth/register').send({
       name: 'A',
@@ -153,6 +169,8 @@ test('StayBook API end-to-end', async (t) => {
   });
 
   await t.test('guest cannot access admin room management', async () => {
+    await request(app).get('/api/cache-stats').set('Authorization', `Bearer ${guestToken}`).expect(403);
+    await request(app).get('/api/cache-stats').set('Authorization', `Bearer ${adminToken}`).expect(200);
     const response = await request(app)
       .post('/api/rooms')
       .set('Authorization', `Bearer ${guestToken}`)
@@ -630,6 +648,11 @@ test('StayBook API end-to-end', async (t) => {
   });
 
   await t.test('soft delete is blocked by future confirmed bookings', async () => {
+    const room = await Room.create({ roomNumber: 'Cap', type: 'suite', capacity: 4, pricePerNight: 100 });
+    await request(app).post('/api/bookings').set('Authorization', `Bearer ${guestToken}`)
+      .send({ room: room.id, checkIn, checkOut, guests: 4 }).expect(201);
+    await request(app).put(`/api/rooms/${room.id}`).set('Authorization', `Bearer ${adminToken}`)
+      .send({ capacity: 2 }).expect(409);
     const blocked = await request(app)
       .delete(`/api/rooms/${roomId}`)
       .set('Authorization', `Bearer ${adminToken}`);

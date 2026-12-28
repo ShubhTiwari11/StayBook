@@ -1,7 +1,7 @@
 const ApiError = require('../utils/ApiError');
 
 function notFound(req, _res, next) {
-  next(new ApiError(404, `Route not found: ${req.method} ${req.originalUrl}`));
+  next(new ApiError(404, 'Route not found'));
 }
 
 // eslint-disable-next-line no-unused-vars
@@ -34,13 +34,9 @@ function errorHandler(error, _req, res, _next) {
   }
 
   // Never expose internal implementation details on an unexpected 500.
-  if (statusCode >= 500 && !error.isOperational && statusCode !== 503) {
-    message = 'Internal server error';
+  if (statusCode >= 500 && !error.isOperational) {
+    message = statusCode === 503 ? 'Service temporarily unavailable' : 'Internal server error';
     errors = undefined;
-  }
-
-  if (statusCode >= 500) {
-    console.error('Request failed', statusCode);
   }
 
   if (res.headersSent) {
