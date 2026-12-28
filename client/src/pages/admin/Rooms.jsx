@@ -181,6 +181,8 @@ function RoomFormModal({ open, room, onClose, onSaved }) {
 export default function AdminRooms() {
   useDocumentTitle('Manage rooms');
   const [rooms, setRooms] = useState([]);
+  const [page, setPage] = useState(1);
+  const [pagination, setPagination] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [reloadKey, setReloadKey] = useState(0);
@@ -195,9 +197,15 @@ export default function AdminRooms() {
     setLoading(true);
     setError('');
 
-    getRooms({ limit: 100 })
+    getRooms({ page, limit: 100 })
       .then((response) => {
-        if (!cancelled) setRooms(response.data || []);
+        if (cancelled) return;
+        if (page > 1 && page > response.pagination.pages) {
+          setPage(Math.max(1, response.pagination.pages));
+          return;
+        }
+        setRooms(response.data || []);
+        setPagination(response.pagination);
       })
       .catch((requestError) => {
         if (!cancelled) {
@@ -214,7 +222,7 @@ export default function AdminRooms() {
     return () => {
       cancelled = true;
     };
-  }, [reloadKey]);
+  }, [page, reloadKey]);
 
   const handleSaved = (saved, wasEditing) => {
     setFormOpen(false);
@@ -229,9 +237,7 @@ export default function AdminRooms() {
     setDeactivating(true);
     try {
       await deactivateRoom(deactivateTarget._id);
-      setRooms((current) =>
-        current.filter((room) => room._id !== deactivateTarget._id)
-      );
+      setReloadKey((key) => key + 1);
       setDeactivateTarget(null);
       toast.success('Room deactivated.');
     } catch (requestError) {
@@ -249,7 +255,7 @@ export default function AdminRooms() {
           <p className="eyebrow">Inventory</p>
           <h1 className="mt-1 text-3xl text-ink sm:text-4xl">Rooms</h1>
           <p className="mt-1.5 text-sm text-ink-muted">
-            {loading ? 'Loading rooms…' : `${rooms.length} active rooms`}
+            {loading ? 'Loading rooms…' : `${pagination?.total ?? rooms.length} active rooms`}
           </p>
         </div>
         <Button
@@ -374,6 +380,15 @@ export default function AdminRooms() {
         )}
       </div>
 
+      {pagination?.pages > 1 && (
+        <div className="mt-3 flex items-center justify-end gap-3 text-xs text-ink-muted">
+          Page {page} of {pagination.pages}
+          <Button size="sm" variant="secondary" disabled={loading || page === 1}
+            onClick={() => setPage(page - 1)}>Previous</Button>
+          <Button size="sm" variant="secondary" disabled={loading || page >= pagination.pages}
+            onClick={() => setPage(page + 1)}>Next</Button>
+        </div>
+      )}
       <p className="mt-3 text-xs text-ink-muted">
         Deactivated rooms are hidden from guests and this list.
       </p>
