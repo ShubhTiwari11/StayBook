@@ -46,7 +46,17 @@ async function check() {
     await more.click();
     await cards.nth(before).waitFor();
     assert.equal(await cards.count(), before * 2);
-    console.log('Admin inventory and dated search pagination passed');
+    await cards.first().click();
+    const submitted = page.waitForRequest(r => r.method() === 'POST' && r.url() === `${origin}/api/bookings`);
+    await page.getByRole('button', { name: 'Reserve your stay' }).click();
+    assert.match((await submitted).headers()['idempotency-key'], /^[\da-f-]{36}$/);
+    await page.waitForURL(/\/bookings\/[a-f\d]{24}$/);
+    await page.getByRole('button', { name: 'Cancel booking' }).click();
+    const cancelled = page.waitForResponse(r => r.url().endsWith('/cancel'));
+    await page.getByRole('dialog').getByRole('button', { name: 'Cancel booking' }).click();
+    assert.equal((await (await cancelled).json()).data.status, 'cancelled');
+    await page.getByText('Booking cancelled.').waitFor();
+    console.log('Inventory, dated search, keyed reservation and cancellation passed');
   } finally {
     await browser?.close();
     server?.close();
