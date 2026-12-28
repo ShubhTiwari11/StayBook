@@ -1,4 +1,5 @@
 node_modules/
+.engineering/
 .env
 coverage/
 logs/
