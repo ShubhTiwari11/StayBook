@@ -58,7 +58,7 @@ async function seed() {
   });
   await Booking.collection.insertMany(bookings);
   await Night.collection.insertMany(nights);
-  return { rooms: rooms.filter(r => r.isActive), token: sign(users[0]), counts: [rooms.length, bookings.length, nights.length] };
+  return { rooms: rooms.filter(r => r.isActive), tokens: users.map(sign), counts: [rooms.length, bookings.length, nights.length] };
 }
 
 async function explain() {
@@ -84,7 +84,7 @@ async function run() {
   const db = mongoose.connection;
   assert.equal((await db.db.admin().command({ hello: 1 })).setName, 'staytest');
   await Promise.all(Object.values(db.models).map(m => m.init()));
-  const { rooms, token, counts } = await seed();
+  const { rooms, tokens, counts } = await seed();
   const plans = await explain();
   if (cached) {
     cache = require('../src/services/catalogCache');
@@ -111,14 +111,15 @@ async function run() {
           async function worker() {
             while (cursor < count) {
               const i = cursor++;
-              const key = (concurrency === 1 ? 0 : 600) + trial * 180 + i + (warmup && mode !== 'warm' ? 120 : 0);
+              const key = (concurrency === 1 ? 0 : 1200) + trial * 360 + i + (warmup && mode !== 'warm' ? 300 : 0);
               let path;
               let options;
-              if (workload === 'listing') path = `/rooms?type=double&maxPrice=${8000 + key}&limit=10`;
+              if (workload === 'listing') path = `/rooms?type=double&maxPrice=${8000 + key / 10}&limit=10`;
               if (workload === 'detail') path = `/rooms/${rooms[key]._id}`;
               if (workload === 'search') path = `/rooms/available?type=double&guests=2&maxPrice=3500&checkIn=${date(10 + i % 9)}&checkOut=${date(12 + i % 9)}`;
               if (workload === 'booking') {
                 path = '/bookings';
+                const token = tokens[write % tokens.length];
                 options = {
                   method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
                   body: JSON.stringify({ room: rooms[write++]._id, checkIn: date(90), checkOut: date(92), guests: 1 }),
@@ -143,8 +144,8 @@ async function run() {
           assert.equal(errors, 0);
         };
         await batch(20, true);
-        if (mode === 'warm') await batch(120, true);
-        await batch(workload === 'booking' ? 60 : 120, false);
+        if (mode === 'warm') await batch(300, true);
+        await batch(workload === 'booking' ? 120 : 300, false);
       }
     }
   }
