@@ -41,6 +41,9 @@ const listRoomsValidator = [
 ];
 
 const availabilityValidator = [
+  query('room').optional().isMongoId(),
+  query('page').optional().isInt({ min: 1, max: 1000000 }).toInt(),
+  query('limit').optional().isInt({ min: 1, max: 100 }).toInt(),
   query('checkIn')
     .exists()
     .withMessage('checkIn is required')

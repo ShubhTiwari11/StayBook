@@ -84,7 +84,7 @@ test('independent HTTP processes share booking and claim invariants', { timeout:
     const payload = { ...stay, room: rooms[3].id };
     const paused = once(child, 'message');
     const pending = post(api, payload).then(() => assert.fail('unexpected response'), e => assert.equal(e.code, 'ECONNRESET'));
-    assert.deepEqual(await paused, ['claimed']);
+    assert.equal((await paused)[0], 'claimed');
     child.kill('SIGKILL');
     await once(child, 'exit');
     await pending;

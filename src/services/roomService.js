@@ -38,7 +38,7 @@ async function getRoomById(roomId) {
     throw new ApiError(400, 'Invalid room id');
   }
 
-  const room = await Room.findOne({ _id: roomId, isActive: true });
+  const room = await Room.findOne({ _id: roomId, isActive: true }).lean();
   if (!room) {
     throw new ApiError(404, 'Room not found');
   }

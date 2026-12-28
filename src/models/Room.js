@@ -49,4 +49,9 @@ const roomSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
+// Equality on type followed by the public sort. Inactive rooms are never listed.
+roomSchema.index({ type: 1, pricePerNight: 1, roomNumber: 1 }, {
+  partialFilterExpression: { isActive: true },
+});
+
 module.exports = mongoose.model('Room', roomSchema);

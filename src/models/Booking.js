@@ -63,7 +63,12 @@ bookingSchema.path('checkOut').validate(function validateStayLength(value) {
 // Supports the overlap query used by the booking conflict check.
 bookingSchema.index({ room: 1, checkIn: 1, checkOut: 1 });
 // Supports "my bookings" queries.
-bookingSchema.index({ user: 1 });
+bookingSchema.index({ user: 1, checkIn: -1, _id: -1 });
+// Cross-room availability and completion sweeps. This is distinct from the
+// room-leading conflict index; historical and cancelled rows are excluded.
+bookingSchema.index({ checkOut: 1, checkIn: 1, room: 1 }, {
+  partialFilterExpression: { status: 'confirmed' },
+});
 bookingSchema.index({ user: 1, requestKey: 1 }, {
   unique: true, partialFilterExpression: { requestKey: { $type: 'string' } },
 });

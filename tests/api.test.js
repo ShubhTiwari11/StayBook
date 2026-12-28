@@ -223,6 +223,17 @@ test('StayBook API end-to-end', async (t) => {
     assert.equal(invalid.status, 422);
   });
 
+  await t.test('dated pagination and targeted availability preserve the original result', async () => {
+    const url = `/api/rooms/available?checkIn=${checkIn}&checkOut=${checkOut}&guests=1`;
+    const all = (await request(app).get(url).expect(200)).body.data;
+    const page = (await request(app).get(`${url}&limit=1`).expect(200)).body;
+    assert.equal(page.pagination.total, all.length);
+    assert.deepEqual(page.data, all.slice(0, 1));
+    const target = await request(app).get(`${url}&room=${roomId}`).expect(200);
+    assert.deepEqual(target.body.data.map(r => r._id), [roomId]);
+    await request(app).get(`${url}&room=oops`).expect(422);
+  });
+
   await t.test('booking price is calculated by the server', async () => {
     const response = await request(app)
       .post('/api/bookings')

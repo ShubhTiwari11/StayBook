@@ -104,6 +104,7 @@ export default function RoomDetail() {
     let cancelled = false;
 
     getAvailableRooms({
+      room: id,
       checkIn: dates.checkIn,
       checkOut: dates.checkOut,
       guests,

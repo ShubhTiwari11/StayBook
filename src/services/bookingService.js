@@ -101,7 +101,7 @@ async function findConflictingBooking({
   }
 
   return Booking.findOne(filter)
-    .select('_id checkIn checkOut user')
+    .select('_id')
     .sort({ checkIn: 1 })
     .lean();
 }
@@ -362,7 +362,7 @@ async function getBookingById({ bookingId, userId, isAdmin }) {
 
   await syncCompletedBookings();
 
-  const booking = await Booking.findById(bookingId).populate(BOOKING_POPULATE);
+  const booking = await Booking.findById(bookingId).populate(BOOKING_POPULATE).lean();
   if (!booking) {
     throw new ApiError(404, 'Booking not found');
   }
@@ -381,7 +381,7 @@ async function listBookingsForUser({ userId, page, limit }) {
       .populate(BOOKING_POPULATE)
       .sort({ checkIn: -1, _id: -1 })
       .skip(pagination.skip)
-      .limit(pagination.limit),
+      .limit(pagination.limit).lean(),
     Booking.countDocuments(filter),
   ]);
 
@@ -432,9 +432,9 @@ async function listAllBookings({ status, room, from, to, page, limit }) {
   const [bookings, total] = await Promise.all([
     Booking.find(filter)
       .populate(BOOKING_POPULATE)
-      .sort({ checkIn: -1 })
+      .sort({ checkIn: -1, _id: -1 })
       .skip(pagination.skip)
-      .limit(pagination.limit),
+      .limit(pagination.limit).lean(),
     Booking.countDocuments(filter),
   ]);
 
@@ -567,7 +567,7 @@ async function cancelBooking(access) {
   });
 }
 
-async function findAvailableRooms({ checkIn, checkOut, guests, type, maxPrice }) {
+async function findAvailableRooms({ checkIn, checkOut, guests, type, maxPrice, room, page, limit }) {
   const dates = parseDateRange(checkIn, checkOut);
   const guestCount = Number(guests);
 
@@ -577,10 +577,12 @@ async function findAvailableRooms({ checkIn, checkOut, guests, type, maxPrice })
 
   const [bookedRooms, claimedRooms] = await Promise.all([
     Booking.distinct('room', {
+      ...(room && { room }),
       status: 'confirmed',
       ...buildOverlapFilter(dates.checkIn, dates.checkOut),
     }),
     RoomOccupancy.distinct('room', {
+      ...(room && { room }),
       date: { $gte: dates.checkIn, $lt: dates.checkOut },
     }),
   ]);
@@ -596,9 +598,16 @@ async function findAvailableRooms({ checkIn, checkOut, guests, type, maxPrice })
   if (maxPrice !== undefined) {
     filter.pricePerNight = { $lte: Number(maxPrice) };
   }
-  filter._id = { $nin: [...bookedRooms, ...claimedRooms] };
-
-  return Room.find(filter).sort({ pricePerNight: 1, roomNumber: 1 }).lean();
+  const occupied = new Set([...bookedRooms, ...claimedRooms].map(String));
+  if (room && occupied.size) return { rooms: [] };
+  filter._id = room || { $nin: [...occupied] };
+  const query = Room.find(filter).sort({ pricePerNight: 1, roomNumber: 1 }).lean();
+  if (!page && !limit) return { rooms: await query };
+  const pagination = getPagination({ page, limit });
+  const [rooms, total] = await Promise.all([
+    query.skip(pagination.skip).limit(pagination.limit), Room.countDocuments(filter),
+  ]);
+  return { rooms, total, ...pagination };
 }
 
 module.exports = {
