@@ -12,7 +12,9 @@ StayBook is a full-stack hotel reservation app. Guests can find rooms available 
 
 [Architecture and sequence diagrams](ARCHITECTURE.md) · [API examples](docs/API.md) · [Benchmarks](BENCHMARKS.md) · [Engineering audit](ENGINEERING_AUDIT.md) · [Interview guide](docs/INTERVIEW.md)
 
-**Measured locally:** with 3,000 rooms and eight concurrent clients, filtered listing P95 went from 13.61 ms to 5.08 ms without Redis and 2.56 ms on preloaded keys. Dated availability always reads MongoDB. These measurements describe the feature branch, not the live deployment.
+[Production deployment and rollback checklist](docs/RELEASE.md)
+
+**Measured locally:** with 3,000 rooms and eight concurrent clients, the original comparison put filtered listing P95 at 13.61 ms before, 5.08 ms after and 2.56 ms on preloaded keys. The pre-merge repeat measured 9.85, 6.40 and 3.03 ms respectively. Dated availability always reads MongoDB. These are short local trials, not production measurements.
 
 ## Key features
 

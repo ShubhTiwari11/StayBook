@@ -4,6 +4,8 @@
 
 ## Results at eight clients
 
+These are the **original** measurements. See [pre-merge repeats](#pre-merge-repeats) for variation, especially on dated search.
+
 Milliseconds unless noted. Each arrow compares the original application with the revised application **without Redis**. The revised path includes the full set of changes, not just an index toggle.
 
 | Endpoint | Mean | P50 | P95 | P99 | Successful requests/s |
@@ -51,6 +53,26 @@ At eight clients the summed driver command duration per search went from 19.968 
 - Each mode seeds 3,000 rooms (2,918 active), 200 synthetic users, 14,590 stays and 26,262 claims. Rooms rotate among three categories and prices. Search varies nine date windows with capacity, type and price filters; the original complete-result API is used for both versions. Each booking is two nights on a different active room, rotating 200 signed guests, without the optional key. Guest authentication lookup is included, login hashing is not.
 - Three trials per endpoint and concurrency, each with 20 untimed requests, plus one full preload pass of 300 for warm trials. Each timed trial has 300 reads or 120 creates. The warm-up includes 20 repeated keys in warm mode. Order: baseline, revised without Redis, cold, warm. Each mode uses a fresh database/namespace. Workload order and lack of randomization can bias results.
 - Raw trial files: [baseline](bench/baseline.json), [revised](bench/indexed.json), [cold](bench/cold.json), [warm](bench/warm.json). These include all measured latency samples, counters, elapsed times and query plans. The earlier short baseline at `2b9f0ff` used a single guest. It was superseded by rerunning the unmodified `0c7e745` application with the final rotating-guest harness.
+
+## Pre-merge repeats
+
+Compared the same `0c7e745` application with the code at `ab94e4c` using the same hardware, harness, dataset, trial counts and concurrency. Ran the original order (baseline, indexed, cold, warm) and then a second uncached comparison in reverse order (indexed, baseline). The first rerun shared the workstation with review activity. No outlier was removed. All 19,440 forward and 12,240 reverse requests passed the harness response checks. The tables below show pooled P95 in ms at eight clients. Independently recomputed means, nearest-rank percentiles and throughput from raw samples.
+
+| Workload | Forward: main → revised | Reverse run: main → revised |
+|---|---:|---:|
+| Filtered listing | 9.850 → 6.400 | 7.571 → 5.846 |
+| Detail | 3.751 → 3.436 | 3.493 → 3.707 |
+| Dated availability | 31.923 → 40.322 | 29.426 → 23.169 |
+| Booking creation | 37.367 → 23.531 | 36.121 → 18.518 |
+
+The forward repeat measured listing P95 of 6.396 ms cold and 3.028 ms warm. The listing plan still fetched 10 instead of 3,000 documents. Overlap still fetched zero documents and scanned 1,320 keys instead of reading 14,590 documents. **Dated search showed no consistent eight-client latency gain**: the first revised forward trial alone had P95 54.53 ms versus 29.62 and 29.22 ms for the other two. Its cause was not isolated. A faster indexed component does not guarantee a faster whole endpoint. Do not quote the original 19% search improvement as a repeatable expectation.
+
+Raw [forward](bench/review/forward) and [reverse](bench/review/reverse) trials and CSVs:
+
+```bash
+node bench/report.js review/forward/baseline review/forward/indexed review/forward/cold review/forward/warm
+node bench/report.js review/reverse/baseline review/reverse/indexed
+```
 
 ## Reproduce
 
