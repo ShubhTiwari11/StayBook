@@ -10,6 +10,10 @@
 
 StayBook is a full-stack hotel reservation app. Guests can find rooms available for their dates, see the cost of a stay, and manage their reservations. Hotel staff can manage inventory and review booking activity from an admin dashboard. The backend handles the key booking problem: two guests can see the same room as available, but only one can reserve an overlapping stay.
 
+[Architecture and sequence diagrams](ARCHITECTURE.md) · [API examples](docs/API.md) · [Benchmarks](BENCHMARKS.md) · [Engineering audit](ENGINEERING_AUDIT.md) · [Interview guide](docs/INTERVIEW.md)
+
+**Measured locally:** with 3,000 rooms and eight concurrent clients, filtered listing P95 went from 13.61 ms to 5.08 ms without Redis and 2.56 ms on preloaded keys. Dated availability always reads MongoDB. These measurements describe the feature branch, not the live deployment.
+
 ## Key features
 
 - **Room discovery:** Browse room galleries and amenities; search by stay dates and guest count, then filter by room type and maximum nightly price.
@@ -20,21 +24,22 @@ StayBook is a full-stack hotel reservation app. Guests can find rooms available 
 ## Booking integrity
 
 - **Date boundaries:** Stays use UTC dates with an exclusive checkout. A guest can check in on the day another checks out. A conflict returns `409` and suggests the next available range when one is found.
-- **Concurrent writes:** A room-level lock acquired with an atomic MongoDB update serializes booking and inventory changes across API processes. A unique index on `{ room, date }` prevents duplicate claims for the same room-night. This design does not require multi-document transactions.
+- **Concurrent writes:** On replica sets, a transaction updates the room first and commits the booking and nightly claims together. A unique `{ room, date }` index rejects duplicate nights. Standalone MongoDB retains the original atomic room lock.
+- **Retries:** `POST /api/bookings` accepts an optional `Idempotency-Key`. A replay returns the same reservation; changing the request under the same guest and key returns `409`.
 - **Edits and cancellations:** An edit keeps the original claims until the new dates are saved. A cancellation preserves the booking record and releases its nights. The API validates room capacity and calculates the total from the nightly rate and number of nights.
 
-An interrupted write can leave a stale lock or claim that requires manual reconciliation. The app keeps the affected inventory blocked until the state is resolved.
+Prefer a replica set. On standalone MongoDB an interrupted write can still leave a stale lock or claim requiring manual reconciliation. Existing orphan records are not automatically deleted.
 
 ## Technology stack
 
 | Layer | Technologies |
 | --- | --- |
 | Frontend | React 18, Vite, React Router, Tailwind CSS, Axios, Recharts |
-| Backend | Node.js, Express REST API, express-validator, Helmet, express-rate-limit |
-| Database | MongoDB Atlas, Mongoose, compound indexes, aggregation pipelines |
+| Backend | Node.js, Express REST API, express-validator, Helmet, express-rate-limit, Pino |
+| Database | MongoDB, Mongoose, transactions, compound indexes, aggregation pipelines, optional Redis catalog cache |
 | Authentication | `jsonwebtoken` for Bearer access tokens, bcrypt for password hashing |
 | Testing | Node.js test runner, Supertest, Postman and Newman |
-| Deployment | A single Render Web Service serving the React build and API |
+| Delivery | Docker Compose for local development, GitHub Actions for CI, single-service Render configuration |
 
 ## System architecture
 
@@ -54,6 +59,7 @@ flowchart LR
         Auth -->|Authorized requests| Services
         Auth -->|Load current user| Models
         Services --> Models
+        Services <-->|Catalog metadata only| Redis[(Optional Redis)]
     end
 
     Browser <-->|HTML, JavaScript and CSS| Static
@@ -81,11 +87,13 @@ Protected routes require `Authorization: Bearer <token>`. **Owner or admin** is 
 | Method | Endpoint | Access | Purpose |
 | --- | --- | --- | --- |
 | `GET` | `/api/health` | Public | Report service health; returns `503` if the database is unavailable |
+| `GET` | `/api/live`, `/api/ready` | Public | Process liveness and MongoDB ping respectively |
+| `GET` | `/api/cache-stats` | Admin | Per-process hits, misses, bypasses, failures and connection state |
 | `POST` | `/api/auth/register` | Public | Create a guest account |
 | `POST` | `/api/auth/login` | Public | Sign in and receive an access token |
 | `GET` | `/api/auth/me` | Signed in | Return the current user |
 | `GET` | `/api/rooms` | Public | List active rooms with `type`, `capacity`, `maxPrice`, `page`, and `limit` filters |
-| `GET` | `/api/rooms/available` | Public | Search by required `checkIn`, `checkOut`, and `guests`; optionally filter by `type` and `maxPrice` |
+| `GET` | `/api/rooms/available` | Public | Required `checkIn`, `checkOut`, `guests`; optional `type`, `maxPrice`, `room`, `page`, `limit` |
 | `GET` | `/api/rooms/:id` | Public | Retrieve an active room |
 | `POST` | `/api/rooms` | Admin | Create a room |
 | `PUT` | `/api/rooms/:id` | Admin | Update a room |
@@ -128,6 +136,21 @@ StayBook/
 
 ## Run locally
 
+### Docker Compose (recommended for transactional bookings)
+
+From the checkout, using Docker Compose v2 and OpenSSL:
+
+```bash
+export JWT_SECRET="$(openssl rand -hex 32)"
+docker compose up --build -d --wait
+docker compose exec api npm run db:init -- --database=staybook
+curl -fsS http://127.0.0.1:5050/api/ready
+```
+
+Open `http://127.0.0.1:5050`. Compose starts a one-member replica set and Redis. Published ports 5050, 27941 and 16394 bind to loopback. Keep the secret stable for existing sessions. `docker compose down` retains the MongoDB volume. This is a development network with no database authentication.
+
+### Native Node.js
+
 **Prerequisites:** Node.js 24 recommended, npm, and a running local MongoDB instance.
 
 ```bash
@@ -147,6 +170,8 @@ Configure the root `.env` using [`.env.example`](.env.example). Generate your ow
 | `NODE_ENV` | `development` for local development. |
 | `PORT` | API port; defaults to `5050`. |
 | `JWT_EXPIRES_IN` | Optional access-token lifetime; defaults to `1d`. |
+| `REDIS_URL` | Optional `redis://` or `rediss://` URL; leave blank for MongoDB only. Use a dedicated Redis instance or logical DB per environment. |
+| `LOG_LEVEL` | Pino level; default `info`, `silent` for measurements. |
 | `VITE_API_URL` | Optional development-only override in `client/.env.local`; needed only if Vite should use a different API URL. |
 
 Initialize the catalog. The name passed to `--database` must match the name in `MONGO_URI`.
@@ -175,6 +200,16 @@ npm run build --prefix client  # Enables the compiled-SPA deployment checks
 npm test                       # API, concurrency, and deployment tests
 npm test --prefix client       # Frontend regression tests
 ```
+
+For the full integration suite with the Compose services running, use the following instead of plain `npm test`:
+
+```bash
+TEST_MONGO_URI=mongodb://127.0.0.1:27941/staybook_test \
+TEST_REDIS_URL=redis://127.0.0.1:16394 REQUIRE_REPLICA=1 npm test
+node bench/report.js
+```
+
+`TEST_MONGO_URI` accepts a single `127.0.0.1` server with an explicit port and database; tests force a direct connection. `TEST_REDIS_URL` enables the real cache checks. `REQUIRE_REPLICA=1` fails if transaction checks cannot run. The crash test kills only its own child and may take over a minute. See [benchmark instructions](BENCHMARKS.md) for regenerating samples.
 
 - [API tests](tests/api.test.js) cover authentication and permissions, availability, price calculation, concurrent booking attempts from separate Node.js processes, and rebooking after cancellation. The suite creates and drops a uniquely named local test database. Use `TEST_MONGO_URI` only for an alternative test server.
 - [Deployment tests](tests/deployment.test.js) verify the initializer's target guard, SPA refreshes, asset caching, and separate JSON API responses. SPA checks require a frontend build.
