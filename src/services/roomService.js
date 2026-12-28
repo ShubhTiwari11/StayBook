@@ -5,6 +5,7 @@ const ApiError = require('../utils/ApiError');
 const { startOfUTCDay } = require('../utils/dates');
 const { getPagination } = require('../utils/pagination');
 const withRoomWriteLock = require('./roomWriteLock');
+const cache = require('./catalogCache');
 
 async function listRooms({ type, capacity, maxPrice, page, limit }) {
   const filter = { isActive: true };
@@ -21,16 +22,17 @@ async function listRooms({ type, capacity, maxPrice, page, limit }) {
 
   const pagination = getPagination({ page, limit });
 
-  const [rooms, total] = await Promise.all([
-    Room.find(filter)
-      .sort({ pricePerNight: 1, roomNumber: 1 })
-      .skip(pagination.skip)
-      .limit(pagination.limit)
-      .lean(),
-    Room.countDocuments(filter),
-  ]);
-
-  return { rooms, total, page: pagination.page, limit: pagination.limit };
+  return cache.read(['list', filter, pagination.page, pagination.limit], async () => {
+    const [rooms, total] = await Promise.all([
+      Room.find(filter)
+        .sort({ pricePerNight: 1, roomNumber: 1 })
+        .skip(pagination.skip)
+        .limit(pagination.limit)
+        .lean(),
+      Room.countDocuments(filter),
+    ]);
+    return { rooms, total, page: pagination.page, limit: pagination.limit };
+  });
 }
 
 async function getRoomById(roomId) {
@@ -38,16 +40,15 @@ async function getRoomById(roomId) {
     throw new ApiError(400, 'Invalid room id');
   }
 
-  const room = await Room.findOne({ _id: roomId, isActive: true }).lean();
-  if (!room) {
-    throw new ApiError(404, 'Room not found');
-  }
-
-  return room;
+  return cache.read(['room', roomId], async () => {
+    const room = await Room.findOne({ _id: roomId, isActive: true }).lean();
+    if (!room) throw new ApiError(404, 'Room not found');
+    return room;
+  });
 }
 
 async function createRoom(roomData) {
-  return Room.create({
+  const created = await Room.create({
     roomNumber: roomData.roomNumber,
     type: roomData.type,
     pricePerNight: roomData.pricePerNight,
@@ -55,6 +56,8 @@ async function createRoom(roomData) {
     amenities: roomData.amenities || [],
     isActive: roomData.isActive === undefined ? true : roomData.isActive,
   });
+  await cache.invalidate();
+  return created;
 }
 
 async function updateRoom(roomId, updates) {
@@ -71,7 +74,7 @@ async function updateRoom(roomId, updates) {
     'isActive',
   ];
 
-  return withRoomWriteLock(roomId, async (room) => {
+  const updated = await withRoomWriteLock(roomId, async (room) => {
     if (room.isActive && updates.isActive === false) {
       await ensureCanDeactivate(room);
     }
@@ -80,6 +83,8 @@ async function updateRoom(roomId, updates) {
     });
     return room.save();
   });
+  await cache.invalidate();
+  return updated;
 }
 
 async function softDeleteRoom(roomId) {
@@ -87,12 +92,14 @@ async function softDeleteRoom(roomId) {
     throw new ApiError(400, 'Invalid room id');
   }
 
-  return withRoomWriteLock(roomId, async (room) => {
+  const updated = await withRoomWriteLock(roomId, async (room) => {
     if (!room.isActive) return room;
     await ensureCanDeactivate(room);
     room.isActive = false;
     return room.save();
   });
+  await cache.invalidate();
+  return updated;
 }
 
 async function ensureCanDeactivate(room) {

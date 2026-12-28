@@ -1,6 +1,7 @@
 const env = require('./config/env');
 const { connectDB, disconnectDB } = require('./config/db');
 const app = require('./app');
+const cache = require('./services/catalogCache');
 
 let server;
 
@@ -9,6 +10,7 @@ async function startServer() {
     const connection = await connectDB();
     await Promise.all(Object.values(connection.models).map((model) => model.init()));
 
+    void cache.start();
     server = app.listen(env.port, '0.0.0.0', () => {
       console.log(`StayBook listening on port ${env.port} (health: /api/health)`);
     });
@@ -25,6 +27,7 @@ async function shutdown(signal) {
     await new Promise((resolve) => server.close(resolve));
   }
 
+  cache.close();
   await disconnectDB();
   process.exit(0);
 }
