@@ -3,6 +3,7 @@ import toast from 'react-hot-toast';
 import { AuthContext } from '../hooks/useAuth';
 import { TOKEN_KEY, UNAUTHORIZED_EVENT } from '../api/client';
 import * as authApi from '../api/auth';
+import { restoreSession } from '../utils/authSession';
 
 export function AuthProvider({ children }) {
   const [token, setToken] = useState(() => localStorage.getItem(TOKEN_KEY));
@@ -19,10 +20,14 @@ export function AuthProvider({ children }) {
       }
 
       try {
-        const me = await authApi.getMe();
-        if (!cancelled) setUser(me);
-      } catch {
-        if (!cancelled) {
+        const result = await restoreSession({
+          getMe: authApi.getMe,
+          isCancelled: () => cancelled,
+        });
+
+        if (result.status === 'authenticated') {
+          setUser(result.user);
+        } else if (result.status === 'clear') {
           setUser(null);
           setToken(null);
           localStorage.removeItem(TOKEN_KEY);
