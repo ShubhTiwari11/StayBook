@@ -1,0 +1,49 @@
+name: Verify StayBook
+"on": [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            client/package-lock.json
+      - name: Install and build the SPA
+        run: |
+          npm ci
+          npm ci --prefix client --include=dev
+          npm test --prefix client
+          npm run build --prefix client
+      - name: Start isolated replica set and Redis
+        run: |
+          key=$(openssl rand -hex 32)
+          echo "::add-mask::$key"
+          echo "JWT_SECRET=$key" >> "$GITHUB_ENV"
+          export JWT_SECRET="$key"
+          docker compose config --quiet
+          docker compose up -d --wait --wait-timeout 120 mongo redis
+      - name: Test consistency, process death, cache and production routes
+        env:
+          TEST_MONGO_URI: mongodb://127.0.0.1:27941/staybook_test
+          TEST_REDIS_URL: redis://127.0.0.1:16394
+          REQUIRE_REPLICA: "1"
+        run: npm test
+      - name: Build and smoke-test the production image
+        run: |
+          docker compose up --build -d --wait --wait-timeout 120 api
+          curl -fsS http://127.0.0.1:5050/api/ready | jq -e '.status == "UP"'
+          curl -fsS http://127.0.0.1:5050/ | grep 'id="root"'
+          docker compose exec -T api npm run db:init -- --database=staybook
+          curl -fsS http://127.0.0.1:5050/api/rooms | jq -e '.count > 0'
+      - name: Diagnose failures
+        if: failure() && env.JWT_SECRET != ''
+        run: |
+          docker compose ps -a
+          docker compose logs --tail 60 api
