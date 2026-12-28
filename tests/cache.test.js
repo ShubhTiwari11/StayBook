@@ -2,6 +2,8 @@ require('./local');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
+const net = require('node:net');
+const { once } = require('node:events');
 const { setTimeout: delay } = require('node:timers/promises');
 const mongoose = require('mongoose');
 const request = require('supertest');
@@ -52,6 +54,31 @@ test('catalog cache never grants availability', { timeout: 20000 }, async t => {
     assert.equal((await available()).body.count, 0);
     await assert.rejects(createBooking(stay), { statusCode: 409 });
     cache.close();
+
+    // Redis can accept a connection but stop returning replies after the
+    // handshake. A queue timeout alone does not protect an in-flight GET.
+    const upstream = new URL(process.env.TEST_REDIS_URL);
+    let stalled = false;
+    const proxy = net.createServer(socket => {
+      const redis = net.connect(Number(upstream.port), upstream.hostname);
+      socket.on('close', () => redis.destroy());
+      socket.on('error', () => socket.destroy());
+      redis.on('error', () => socket.destroy());
+      socket.pipe(redis);
+      redis.on('data', chunk => { if (!stalled) socket.write(chunk); });
+    });
+    proxy.listen(0, '127.0.0.1');
+    await once(proxy, 'listening');
+    try {
+      process.env.REDIS_URL = `redis://127.0.0.1:${proxy.address().port}`;
+      await cache.start();
+      stalled = true;
+      const result = await Promise.race([rooms.getRoomById(room.id), delay(1000, null, { ref: false })]);
+      assert.equal(result?.roomNumber, 'A', 'stalled Redis must fall back to MongoDB');
+    } finally {
+      cache.close();
+      proxy.close();
+    }
   }
   process.env.REDIS_URL = 'redis://127.0.0.1:1';
   void cache.start();

@@ -29,10 +29,27 @@ function close() {
   client = undefined;
 }
 
+// node-redis's queue timeout ends when a command is written. Bound the reply
+// too, recycling only the stalled connection, never its replacement.
+async function command(operation) {
+  const connection = client;
+  const timer = setTimeout(() => {
+    if (connection && client === connection) {
+      close();
+      void start();
+    }
+  }, 100);
+  try {
+    return await operation(connection);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function invalidate() {
   if (!ready()) return;
   try {
-    await client.set(generation, randomUUID());
+    await command(redis => redis.set(generation, randomUUID()));
   } catch {
     counters.failures++;
   }
@@ -45,15 +62,15 @@ async function read(parts, load) {
   }
   let key;
   try {
-    let version = await client.get(generation);
+    let version = await command(redis => redis.get(generation));
     if (!version) {
-      await client.set(generation, randomUUID(), { NX: true });
-      version = await client.get(generation);
+      await command(redis => redis.set(generation, randomUUID(), { NX: true }));
+      version = await command(redis => redis.get(generation));
       if (!version) return load();
     }
     // An in-flight reader can only fill its original generation.
     key = `${generation}:${version}:${JSON.stringify(parts)}`;
-    const value = await client.get(key);
+    const value = await command(redis => redis.get(key));
     if (value !== null) {
       const result = JSON.parse(value);
       counters.hits++;
@@ -66,7 +83,7 @@ async function read(parts, load) {
   }
   const result = await load();
   try {
-    await client.set(key, JSON.stringify(result), { EX: 30 });
+    await command(redis => redis.set(key, JSON.stringify(result), { EX: 30 }));
   } catch {
     counters.failures++;
   }
