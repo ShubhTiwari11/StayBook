@@ -55,7 +55,7 @@ The process-death test pauses at that precise boundary, kills the child and chec
 A paused process might resume after another writer took over. Without fencing on every related write it could still publish stale data. Standalone mode keeps the old fail-closed policy. A replica set gives a safer rollback boundary than inventing a lease protocol.
 
 ### 9. How does idempotency handle a lost success response?
-The client resends its original key and payload. A partial unique index scopes the key digest to the authenticated guest; the saved request hash verifies equivalent fields. The server returns the same ID with current state, not a second booking or a byte-for-byte saved HTTP response.
+The client keeps the pending key and payload intent in sessionStorage, so it resends the original key after a remount or page reload. A partial unique index scopes the key digest to the authenticated guest; the saved request hash verifies equivalent fields. The server returns the same ID with current state, not a second booking or a byte-for-byte saved HTTP response.
 
 ### 10. What if the same key is used simultaneously on different rooms?
 The room revisions do not conflict because the rooms differ. The user/key uniqueness constraint still arbitrates. On a replica set the losing transaction rolls back its own claims; the server reads the winning request and rejects mismatched input with 409.

@@ -57,7 +57,7 @@ The browser check is separate from `npm test`. It uses a generated local admin t
 
 1. Standalone MongoDB lacks rollback. Existing orphan claims and stale locks require reconciliation; do not clear them on a timer. Transactions protect cooperating writes, not direct database edits. Validate indexes and backups before changing a real environment.
 2. Catalog invalidation is best effort. Price or active status shown in a cached response can lag for 30 seconds, especially after missed invalidation. The database rechecks price, inventory and capacity. There is no binding price quote.
-3. The client still uses localStorage for JWTs. XSS would expose them. Tokens expire but there is no centralized revocation list. Auth initialization clears the session on network errors. The request key is not persisted across a page reload. Admin reports do not preserve historical room-type changes.
+3. The client still uses localStorage for JWTs. XSS would expose them. Tokens expire but there is no centralized revocation list. Auth initialization clears the session on network errors. A pending booking key is stored in sessionStorage and reused across reloads for the same payload until success; clearing the tab session loses it. Admin reports do not preserve historical room-type changes.
 4. Unpaged legacy search, large `$nin` arrays, deep offset pages, loading all guest-history pages and reporting aggregations can become expensive. Performance was measured on a single developer machine, not sustained production traffic.
 5. No production rollout, live Render or Atlas verification, multi-node primary failover, payment processing or browser-wide visual regression suite. CI verifies a disposable container stack; it does not deploy.
 

@@ -32,6 +32,10 @@ import {
   roomName,
   roomTypeLabel,
 } from '../utils/roomContent';
+import {
+  clearPendingBookingKey,
+  pendingBookingKey,
+} from '../utils/bookingIntent';
 
 export default function RoomDetail() {
   const { id } = useParams();
@@ -47,7 +51,6 @@ export default function RoomDetail() {
   const [submitting, setSubmitting] = useState(false);
   const [availabilityResult, setAvailability] = useState(null);
   const [availabilityRetry, setAvailabilityRetry] = useState(0);
-  const submission = useRef(null);
   const reserving = useRef(false);
   const dates = {
     checkIn: searchParams.get('checkIn') || '',
@@ -175,11 +178,9 @@ export default function RoomDetail() {
         guests,
       };
       const intent = JSON.stringify(payload);
-      if (submission.current?.intent !== intent) {
-        submission.current = { intent, key: crypto.randomUUID?.() };
-      }
-      const booking = await createBooking(payload, submission.current.key);
-      submission.current = null;
+      const key = pendingBookingKey(sessionStorage, id, intent);
+      const booking = await createBooking(payload, key);
+      clearPendingBookingKey(sessionStorage, id);
       toast.success('Your stay is booked.');
       navigate(`/bookings/${booking._id}`, { state: { justBooked: true } });
     } catch (requestError) {
