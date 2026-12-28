@@ -528,19 +528,20 @@ async function mutateBooking({ bookingId, userId, isAdmin }, task) {
   }
   assertBookingAccess(booking, userId, isAdmin);
 
-  const current = await withRoomWriteLock(booking.room, async (room, atomic) => {
+  const { current, afterCommitError } = await withRoomWriteLock(booking.room, async (room, atomic) => {
     const current = await Booking.findById(bookingId);
     if (!current) throw new ApiError(404, 'Booking not found');
     if (current.status === 'confirmed' && current.checkOut <= startOfUTCDay(new Date())) {
       throw new ApiError(409, 'This stay is already completed');
     }
     current.$where = { status: current.status };
-    await task(current, room, atomic);
-    return current;
+    const afterCommitError = await task(current, room, atomic);
+    return { current, afterCommitError };
   }).catch(error => {
     if (error.conflict) return throwConflict(error.conflict);
     throw error;
   });
+  if (afterCommitError) throw afterCommitError;
   return current.populate(BOOKING_POPULATE);
 }
 
@@ -549,7 +550,8 @@ async function cancelBooking(access) {
     if (booking.status === 'cancelled') {
       // A previous cancellation may have committed before cleanup completed.
       await releaseNights(booking._id);
-      throw new ApiError(409, 'This booking is already cancelled');
+      // Throwing inside the transaction would roll back the legacy repair.
+      return new ApiError(409, 'This booking is already cancelled');
     }
     if (booking.status === 'completed') {
       throw new ApiError(409, 'Completed bookings cannot be cancelled');

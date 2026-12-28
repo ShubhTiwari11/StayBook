@@ -431,10 +431,17 @@ test('StayBook API end-to-end', async (t) => {
   });
 
   await t.test('cancelling an already cancelled booking returns 409', async () => {
+    // A pre-transaction writer could die between saving status and releasing nights.
+    const legacy = await Booking.findById(firstBookingId);
+    const date = addDays(today, 250);
+    await RoomOccupancy.create({ booking: legacy._id, room: legacy.room, date });
+    const claimsBefore = await RoomOccupancy.countDocuments({ booking: { $ne: legacy._id } });
     const response = await request(app)
       .patch(`/api/bookings/${firstBookingId}/cancel`)
       .set('Authorization', `Bearer ${guestToken}`);
     assert.equal(response.status, 409);
+    assert.equal(await RoomOccupancy.countDocuments({ booking: legacy._id }), 0);
+    assert.equal(await RoomOccupancy.countDocuments(), claimsBefore);
   });
 
   await t.test('concurrent bookings for the same nights create exactly one stay', async () => {
