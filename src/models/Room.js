@@ -40,6 +40,7 @@ const roomSchema = new mongoose.Schema(
       type: Boolean,
       default: true,
     },
+    inventoryRevision: { type: Number, select: false },
     writeLock: {
       type: mongoose.Schema.Types.ObjectId,
       select: false,

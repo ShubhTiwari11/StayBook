@@ -1,9 +1,4 @@
-process.env.NODE_ENV = 'test';
-process.env.MONGO_URI =
-  process.env.TEST_MONGO_URI || 'mongodb://127.0.0.1:27017/staybook_test';
-process.env.JWT_SECRET =
-  process.env.JWT_SECRET || 'staybook-test-secret-do-not-use-in-production';
-process.env.JWT_EXPIRES_IN = '1d';
+require('./local');
 
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
