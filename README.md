@@ -1,20 +1,20 @@
 # StayBook
 
-**[Live demo ↗](https://staybook-a2jz.onrender.com)** · [GitHub repository](https://github.com/ShubhTiwari11/StayBook) · [Screenshots](#screenshots) · [Run locally](#run-locally)
+[![Verify StayBook](https://github.com/ShubhTiwari11/StayBook/actions/workflows/verify.yml/badge.svg?branch=main)](https://github.com/ShubhTiwari11/StayBook/actions/workflows/verify.yml)
 
-![React 18](https://img.shields.io/badge/React-18-149ECA?logo=react&logoColor=white)
-![Node.js](https://img.shields.io/badge/Node.js-Runtime-417E38?logo=nodedotjs&logoColor=white)
-![Express](https://img.shields.io/badge/Express-REST_API-303030?logo=express&logoColor=white)
-![MongoDB Atlas](https://img.shields.io/badge/MongoDB-Atlas-00684A?logo=mongodb&logoColor=white)
-![Render](https://img.shields.io/badge/Render-Deployment-303030?logo=render&logoColor=white)
+A hotel reservation system built with React, Express and MongoDB. Guests search by date, book a room and change their stay. Staff manage inventory and track occupancy.
 
-StayBook is a full-stack hotel reservation app. Guests can find rooms available for their dates, see the cost of a stay, and manage their reservations. Hotel staff can manage inventory and review booking activity from an admin dashboard. The backend handles the key booking problem: two guests can see the same room as available, but only one can reserve an overlapping stay.
+**Which booking wins?** Two guests can see the same room in search results. StayBook decides at write time by claiming each night in MongoDB. The [concurrency test](tests/api.test.js) sends **eight requests for the same three nights** and expects one `201 Created` and seven `409 Conflict` responses.
 
-[Architecture and sequence diagrams](ARCHITECTURE.md) · [API examples](docs/API.md) · [Benchmarks](BENCHMARKS.md) · [Engineering audit](ENGINEERING_AUDIT.md) · [Interview guide](docs/INTERVIEW.md)
+[Live demo](https://staybook-a2jz.onrender.com/) · [Run locally](#run-locally) · [Booking logic](src/services/bookingService.js) · [API examples](docs/API.md) · [Screenshots](#screenshots)
 
-[Production deployment and rollback checklist](docs/RELEASE.md)
+![Available rooms filtered by guest count and stay dates](docs/screenshots/room-search.jpg)
 
-**Measured locally:** with 3,000 rooms and eight concurrent clients, the original comparison put filtered listing P95 at 13.61 ms before, 5.08 ms after and 2.56 ms on preloaded keys. The pre-merge repeat measured 9.85, 6.40 and 3.03 ms respectively. Dated availability always reads MongoDB. These are short local trials, not production measurements.
+## Local performance
+
+With 3,000 rooms and eight clients, the 95th percentile for filtered catalog requests fell from **13.61 ms to 5.08 ms** in the initial comparison and **9.85 ms to 6.40 ms** in the forward repeat. Both comparisons used local synthetic traffic without Redis. Date-specific availability always reads MongoDB.
+
+[Benchmark methods and reverse-order repeat](BENCHMARKS.md) · [Engineering audit](ENGINEERING_AUDIT.md) · [Interview guide](docs/INTERVIEW.md)
 
 ## Key features
 
@@ -46,28 +46,17 @@ Prefer a replica set. On standalone MongoDB an interrupted write can still leave
 ## System architecture
 
 ```mermaid
-flowchart LR
-    Browser["Browser: React SPA"]
-    Atlas[("MongoDB Atlas")]
-
-    subgraph Render["Render Web Service"]
-        Static["Express: static assets and SPA fallback"]
-        API["Express: REST routes and validation"]
-        Auth["JWT verification and role checks"]
-        Services["Controllers and domain services"]
-        Models["Mongoose models"]
-        API -->|Protected routes| Auth
-        API -->|Public routes| Services
-        Auth -->|Authorized requests| Services
-        Auth -->|Load current user| Models
-        Services --> Models
-        Services <-->|Catalog metadata only| Redis[(Optional Redis)]
-    end
-
-    Browser <-->|HTML, JavaScript and CSS| Static
-    Browser <-->|Same-origin JSON API| API
-    Models <-->|Queries and writes| Atlas
+flowchart TD
+  UI[React client] --> API[Express routes]
+  API -->|Protected requests| Auth[JWT and role checks]
+  Auth --> B[Booking service]
+  API -->|Public search| R[Room service]
+  R -->|Catalog only| C[(Optional Redis)]
+  R -->|Availability| M[(MongoDB)]
+  B -->|Bookings and nights| M
 ```
+
+[Architecture and sequence diagrams](ARCHITECTURE.md) · [Room-night index](src/models/RoomOccupancy.js) · [Request retry handling](client/src/utils/bookingIntent.js)
 
 Routes and middleware handle HTTP, authentication, and request validation. Services handle pricing, availability, booking ownership, and reporting. Express serves the compiled frontend and handles browser refreshes on React Router routes while keeping API errors as JSON.
 
@@ -83,6 +72,10 @@ Routes and middleware handle HTTP, authentication, and request validation. Servi
 Bookings move from `confirmed` to `cancelled` or `completed`. Past confirmed stays are marked completed when bookings are read. Deactivating a room preserves its booking history and is blocked while it has confirmed stays that have not checked out.
 
 ## API reference
+
+<details>
+<summary>Routes, access rules and request fields</summary>
+
 
 Protected routes require `Authorization: Bearer <token>`. **Owner or admin** is checked against the requested booking.
 
@@ -113,7 +106,13 @@ Protected routes require `Authorization: Bearer <token>`. **Owner or admin** is 
 
 Use `YYYY-MM-DD` for stay dates. API responses use a `success` flag with `data` on resource responses and a `message` on errors. Validation failures return `422` and can include field-level `errors`. See the [Postman collection](postman/StayBook.postman_collection.json) for example payloads and request sequences.
 
+</details>
+
 ## Project structure
+
+<details>
+<summary>Source, client, tests and tooling</summary>
+
 
 ```text
 StayBook/
@@ -135,6 +134,8 @@ StayBook/
 ├── docs/screenshots/ # Screenshots from the live app
 └── .env.example      # Local environment template
 ```
+
+</details>
 
 ## Run locally
 
@@ -197,6 +198,8 @@ Vite proxies `/api` to port `5050` by default. For a single-server smoke test, r
 
 ## Testing
 
+The [CI workflow](.github/workflows/verify.yml) includes a replica set and Redis. It verifies the build separately from deployment.
+
 ```bash
 npm run build --prefix client  # Enables the compiled-SPA deployment checks
 npm test                       # API, concurrency, and deployment tests
@@ -221,7 +224,9 @@ Import the [collection](postman/StayBook.postman_collection.json) and [local env
 
 ## Deployment
 
-The [live app](https://staybook-a2jz.onrender.com) runs on Render with MongoDB Atlas for persistence. Render builds the frontend and starts Express in the same Web Service. The browser uses relative `/api` URLs, so the frontend needs no separate host or production API URL.
+[Deployment and rollback checklist](docs/RELEASE.md)
+
+The demo runs on Render with MongoDB Atlas. Check the deployed revision before testing new endpoints. The main branch includes [readiness and liveness routes](src/routes/index.js) that older releases may lack. Render builds the frontend and starts Express in the same Web Service. The browser uses relative `/api` URLs, so the frontend needs no separate host or production API URL.
 
 | Render setting | Value |
 | --- | --- |
