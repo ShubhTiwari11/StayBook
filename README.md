@@ -6,7 +6,7 @@ A hotel reservation system built with React, Express and MongoDB. Guests search 
 
 **Which booking wins?** Two guests can see the same room in search results. StayBook decides at write time by claiming each night in MongoDB. The [concurrency test](tests/api.test.js) sends **eight requests for the same three nights** and expects one `201 Created` and seven `409 Conflict` responses.
 
-[Live demo](https://staybook-a2jz.onrender.com/) · [Run locally](#run-locally) · [Booking logic](src/services/bookingService.js) · [API examples](docs/API.md) · [Screenshots](#screenshots)
+[Live demo](https://shubh-tiwari.vercel.app/staybook.html) · [Run locally](#run-locally) · [Booking logic](src/services/bookingService.js) · [API examples](docs/API.md) · [Screenshots](#screenshots)
 
 ![Available rooms filtered by guest count and stay dates](docs/screenshots/room-search.jpg)
 
